@@ -16,7 +16,7 @@ Custom rules turn architecture and return-contract standards into instant build-
 Enforce the host language's explicit return contract and forbid unchecked crash or panic APIs outside tests (inspect the codebase's actual APIs rather than matching only the examples below):
 - **Languages with native `Option`/`Result` or `Optional` (for example, Rust, Swift)**: deny unchecked unwrap, force-unwrap, and panic APIs in library and binary targets (such as `clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::indexing_slicing`, and `clippy::unreachable`), allowing them only in test code.
 - **Tuple-error languages (for example, Go)**: enforce checked error and boolean-ok handling (`errcheck`, `nilerr`, `wrapcheck`, `exhaustive`) without banning idiomatic `(*T, error)` nil returns.
-- **Nullable-by-default languages adopting plain-data `Option`/`Result` (for example, TypeScript, PHP, Python)**: flag internal functions whose declared return type includes `null`/`undefined`/`None` (unless pure `void`) or whose return expressions produce bare `null`, `undefined`, or `void 0`. Exempt preserved external contracts (public package APIs, framework hooks, third-party callbacks), generated code, and tests with narrow scoped overrides.
+- **Nullable-by-default languages adopting `Option`/`Result` (for example, TypeScript, PHP, Python)**: flag internal functions whose declared return type includes `null`/`undefined`/`None` (unless pure `void`) or whose return expressions produce bare `null`, `undefined`, or `void 0`. Exempt preserved external contracts (public package APIs, framework hooks, third-party callbacks), generated code, and tests with narrow scoped overrides.
   - *ESTree/TS-ESTree cases*: unwrap nested `TSParenthesizedType` and `Promise<T>`/`PromiseLike<T>`; flag `TSNullKeyword`, `TSUndefinedKeyword`, and unions containing either; on `ReturnStatement` and concise `ArrowFunctionExpression`, unwrap `ParenthesizedExpression`, `TSAsExpression`, and `TSSatisfiesExpression`, and recurse into `ConditionalExpression`, both sides of `&&`, and the right-hand side of `??` and `||`.
 
 ## 2. Persistence Isolation (`no-inline-sql-outside-repository`)
@@ -26,7 +26,7 @@ Keep all SQL and raw database queries inside repository or persistence modules b
 **Cases to cover:**
 - Match calls to every query API used by the repository's database driver or ORM (for example, `.query(...)`, `.prepare(...)`, `.exec(...)`, `DB::select(...)`, or `sqlx::query*`).
 - Extract static string prefixes across literals, template strings, and concatenations.
-- Match SQL keywords after optional whitespace and SQL comments (`-- ...`, `/* ... */`): `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `WITH`, `CREATE`, `ALTER`, `DROP`, `PRAGMA`.
+- Match SQL keywords after optional whitespace and SQL comments (`-- ...`, `/* ... */`), for example `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `WITH`, `CREATE`, `ALTER`, `DROP`, `PRAGMA`.
 
 ## 3. Single Outbound Client Wrapper (`no-raw-outbound-client`)
 

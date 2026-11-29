@@ -1,6 +1,6 @@
 # Code Quality Standard Reference
 
-This opinionated standard applies to any software project: backend services, CLIs, libraries, systems software, and web or mobile apps. Translate each pillar to favor the host language's native features rather than fighting them. TypeScript snippets below serve as illustrative examples for languages without built-in `Option`/`Result` types.
+This opinionated standard applies to any software project: backend services, CLIs, libraries, systems software, and web or mobile apps. Translate each pillar to favor the host language's native features rather than fighting them.
 
 ## Pillar 1: Explicit Return Contracts
 
@@ -10,23 +10,16 @@ Functions make absence and expected failure explicit in their return shape:
 - Explicit optionality (`Option<T>`, `Optional`, `(T, bool)`) when absence is expected and carries no error detail.
 - Explicit error return (`Result<T, E>`, `(T, error)`, typed `throws`, or a closed domain union) when failure carries a reason or multiple outcomes exist.
 
-Favor the host language's built-in constructs first: Rust `Option`/`Result`, Swift `Optional`/`Result` (or typed `throws`), Go `(T, bool)`/`(T, error)` (where returning a zero value or `nil` alongside `false` or a non-nil `error` is the native contract), and Kotlin compiler-checked nullability or sealed types. Do not wrap native constructs in redundant custom abstractions. In languages without built-in explicit absence and error types (such as TypeScript, PHP, or Python), define minimal plain-data `Option` and `Result` types with boolean checks instead of string comparisons. For example, in TypeScript:
+Favor the host language's built-in constructs first: Rust `Option`/`Result`, Swift `Optional`/`Result` (or typed `throws`), Go `(T, bool)`/`(T, error)` (where returning a zero value or `nil` alongside `false` or a non-nil `error` is the native contract), and Kotlin compiler-checked nullability or sealed types. Do not wrap native constructs in redundant custom abstractions. In languages without built-in explicit absence and error types (such as TypeScript, PHP, or Python), default to minimal, high-performance plain readonly data with fast boolean discriminants (such as `some` and `ok`) or native type checks instead of string comparisons. For example, a minimal discriminated shape in TypeScript:
 
 ```ts
 export type Option<T> = { readonly some: true; readonly value: T } | { readonly some: false };
-export const some = <T>(value: T): Option<T> => ({ some: true, value });
-export const none: Option<never> = { some: false };
-export const fromNullable = <T>(value: T | null | undefined): Option<T> =>
-  value === null || value === undefined ? none : some(value);
-
 export type Result<TValue, TError> =
   | { readonly ok: true; readonly value: TValue }
   | { readonly ok: false; readonly error: TError };
-export const ok = <TValue>(value: TValue): Result<TValue, never> => ({ ok: true, value });
-export const err = <TError>(error: TError): Result<never, TError> => ({ ok: false, error });
 ```
 
-Keep external contracts intact by default (public package APIs, wire or CLI interfaces, framework hooks, third-party callbacks) and discuss each proposed contract change individually with the user so callers and behavior do not break. Exempt preserved external contracts, generated code, and tests via narrow file-scoped overrides with a brief reason. Add standalone combinators only where measured `ΔCC` clears the cost gate in [HEURISTIC.md](HEURISTIC.md).
+When adding or extending `Option`/`Result` types, research the codebase at hand ([HEURISTIC.md](HEURISTIC.md) Section 3) to confirm whether plain data or a host-idiomatic alternative best fits its constraints and to derive the exact operations warranted by recurring production patterns. Keep external contracts intact by default (public package APIs, wire or CLI interfaces, framework hooks, third-party callbacks) and discuss each proposed contract change individually with the user so callers and behavior do not break. Exempt preserved external contracts, generated code, and tests via narrow file-scoped overrides with a brief reason.
 
 ## Pillar 2: Strict Static Analysis and Domain Modeling
 

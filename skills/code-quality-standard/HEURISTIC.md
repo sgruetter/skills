@@ -1,8 +1,8 @@
 # Branch-Collapsing Heuristic and Functional Guidance
 
-Measure collapsible branching before adding abstractions. Apply a functional or algebraic pattern only when the codebase's measured Recoverable Cognitive Complexity (`ΔCC`) clears the cost gate.
+Measure collapsible branching and recurring error-handling patterns before adding abstractions. Design or extend functional and algebraic helpers only from codebase evidence that clears the cost gate.
 
-## 1. Measure Recoverable Cognitive Complexity (`ΔCC`)
+## 1. Measure Collapsible Branching and Recurring Patterns (`ΔCC`)
 
 Scan every non-test source file with an AST parser for the host language (for example, TypeScript Compiler API, Rust `syn`, PHP `nikic/php-parser`, Python `ast`, Go `go/ast`, or tree-sitter) and classify each conditional branch (`if`, `else if`, ternary, `match`/`switch` arm, `catch`, short-circuit guard):
 
@@ -18,66 +18,56 @@ Compute per file and across the codebase:
 - Collapsible branches: `B_col = B_plumb + B_state + B_dispatch + B_effect`.
 - Recoverable Cognitive Complexity: `ΔCC = sum(1 + nesting_depth)` over every branch in `B_col`.
 - Rank files and classes by `ΔCC` descending to find the highest-leverage targets.
+- Cluster recurring production patterns across all non-test source files in scope (including downstream consumer packages or repositories when designing shared primitives): group repeated manual branches, error-propagation chains, and hard-to-test error or cleanup paths, and record exact occurrence counts per cluster so API design follows observed codebase structure.
 
 ## 2. Abstraction Cost Gate
 
-Introduce a helper, combinator, or state union only when it clears the cost gate:
+Introduce a helper, combinator, method, or state union only when it clears the cost gate:
 - **Use native language syntax first**: when the language collapses a class natively (such as Rust `?` and `Option::ok_or`, or Swift optional chaining and typed `throws`) or treats explicit checks as the core idiom (such as Go `if err != nil`), keep the native construct instead of introducing wrappers and focus measurement on `B_state`, `B_dispatch`, and `B_effect`.
-- **Cross-module combinator**: collapses `>= 5` call sites across the codebase.
-- **Per-function generator or monadic pipeline**: apply only to functions with `>= 2` fallible steps; keep a direct `if (!result.ok) return result;` for single-step functions.
+- **Cross-module combinator or method**: collapses `>= 5` production call sites (repeated manual branches or hard-to-test error paths) across the codebase.
+- **Multi-step sequencing** (fluent chain, pipeline, or generator `do`-notation): apply to functions with `>= 2` fallible steps; keep a direct guard for single-step functions.
 - **Module-local helper or state machine**: eliminates `>= 10 ΔCC` (or removes a class of illegal states) inside one cohesive module.
 - **Heavy abstraction frameworks** (for example, `Effect`, `fp-ts`, monad-transformer stacks, or heavy pipeline libraries): skip unless measured `ΔCC` and concurrency requirements exceed the footprint, onboarding, and tooling cost.
 
-Never pass an `await`, I/O call, or side-effecting expression as an eager fallback argument to `unwrapOr` or `mapOr`. Use a lazy closure (`unwrap_or_else` / `() => ...`) or a branch when evaluation has cost or side effects.
+## 3. Codebase-Fitted `Option` and `Result` Design
 
-## 3. Standard Patterns as Guidance
+When adding or extending `Option`/`Result` types or helpers around them, derive both representation and operations from observed codebase evidence. Treat all examples below as illustrative starting points rather than a fixed catalog:
 
-Select the cleanest idiomatic pattern for each class that dominates the codebase's measured `ΔCC`. Treat the patterns and snippets below as high-leverage guidance, not an exhaustive catalog:
+1. **Research the optimal minimal, high-performance representation**: Prefer minimal plain readonly data by default (monomorphic object shapes, shared singletons such as `none`, fast boolean/tag discriminants, and zero wrapper overhead). When extending an existing implementation, inspect its current representation, callers, and external-contract compatibility before proposing any representation change. Step up to a lightweight host-idiomatic alternative (such as prototype/method-backed value objects or native extensions) only when codebase research shows a clear advantage without violating serialization, reactive-proxy, or hot-path performance requirements. Keep methods on shared prototypes or static namespaces instead of attaching per-instance closures to each value. Check the constraints that matter in the host stack (illustrative axes):
+   - Type narrowing, type inference, and exhaustiveness under the repository's strict compiler or type-checker settings.
+   - Runtime, performance, and boundary constraints: hot-path allocation cost, serialization across workers, inter-process communication, or wire formats, reactive proxies, and exact runtime identification.
+   - Test-suite expectations, such as structural deep-equality assertions against plain literals.
+   - Toolchain and packaging behavior: tree-shaking, bundle or binary footprint, and unused-export or dead-code checks across shared libraries whose consumers migrate incrementally.
+   - Interoperability with preserved external contracts during phased adoption.
+2. **Derive operations from measured pattern clusters**: Map the recurring production pattern clusters from Section 1 directly to candidate operations (for example, chaining fallible steps, converting absence to errors, or remapping errors), letting the codebase scan determine what fits best.
+3. **Gate, verify, and design safely**: Audit existing local helpers first so new operations extend rather than duplicate them. Add an operation only when it clears the Section 2 cost gate on this codebase's production files, and report the measured pattern counts and representation trade-offs justifying each decision. Evaluate costly or side-effecting fallbacks lazily through a closure or explicit branch; never pass an `await`, I/O call, or side-effecting expression as an eager fallback argument.
 
-### Plain-Data Primitives and Small Combinators (`B_plumb`)
+Illustrative minimal, high-performance shapes in TypeScript (shown only to contrast representation mechanics; research both representation and operations for the target codebase):
 
-Use native absence and error types where the language provides them (Rust `std::option::Option` and `std::result::Result` with `?`, `ok_or`, `map_or`, `unwrap_or_else`; Swift `Optional`/`Result`; Go `(T, bool)` and `(T, error)`). In languages without built-in algebraic types (TypeScript, PHP, Python), keep `Option` and `Result` as minimal plain readonly data or value objects rather than heavy fluent wrapper classes; plain data preserves reactive proxies, serialization across workers and inter-process communication, structural assertions, and tree-shaking.
+```ts
+// Default: plain readonly data + standalone helper
+export const ok = <TValue>(value: TValue): Result<TValue, never> => ({ ok: true, value });
+export const err = <TError>(error: TError): Result<never, TError> => ({ ok: false, error });
+export const okOr = <TValue, TError>(option: Option<TValue>, error: TError): Result<TValue, TError> =>
+  option.some ? ok(option.value) : err(error);
 
-Add only the standalone functions that clear the cost gate. Illustrative TypeScript reference:
-- **Generator `do`-notation (`runResult` + `unwrap`)** for functions with `>= 2` fallible `Result` steps (in PHP/Python, use an equivalent helper or `andThen` chain only when `>= 2` steps repeat across `>= 5` sites):
-  ```ts
-  export function* unwrap<TValue, TError>(
-    result: Result<TValue, TError>,
-  ): Generator<Result<never, TError>, TValue> {
-    if (result.ok) return result.value;
-    yield result;
-    throw new Error('unwrap must be driven by runResult');
+// When research justifies fluent methods: prototype-backed value object
+// Zero per-instance closures; preserves `result.ok` narrowing (prototype differs from plain literals).
+class OkValue<TValue> {
+  readonly ok = true as const;
+  readonly value: TValue;
+  constructor(value: TValue) {
+    this.value = value;
   }
+  map<TOutput>(fn: (value: TValue) => TOutput): OkValue<TOutput> {
+    return new OkValue(fn(this.value));
+  }
+}
+```
 
-  export const runResult = async <TValue, TError>(
-    body: () => AsyncGenerator<Result<never, TError>, Result<TValue, TError>>,
-  ): Promise<Result<TValue, TError>> => {
-    const generator = body();
-    const first = await generator.next();
-    if (first.done === true) return first.value;
-    let closed = await generator.return(first.value);
-    while (closed.done !== true) {
-      closed = await generator.return(first.value);
-    }
-    return first.value;
-  };
-  ```
-- **`okOr`** (and a domain-error wrapper when one error type dominates) for `Option` to `Result` conversion:
-  ```ts
-  export const okOr = <TValue, TError>(option: Option<TValue>, error: TError): Result<TValue, TError> =>
-    option.some ? ok(option.value) : err(error);
-  ```
-- **`unwrapOr` and `mapOr`** for value extraction and projection:
-  ```ts
-  export const unwrapOr = <TValue, TFallback>(option: Option<TValue>, fallback: TFallback): TValue | TFallback =>
-    option.some ? option.value : fallback;
+## 4. Structural Patterns for Remaining Branch Classes
 
-  export const mapOr = <TValue, TFallback, TOutput>(
-    option: Option<TValue>,
-    fallback: TFallback,
-    map: (value: TValue) => TOutput,
-  ): TFallback | TOutput => (option.some ? map(option.value) : fallback);
-  ```
+Select the cleanest idiomatic pattern for each structural class that dominates the codebase's measured `ΔCC` (illustrative guidance):
 
 ### Algebraic State Machines (`B_state`)
 
@@ -89,6 +79,4 @@ Replace closed-tag `if / else if` chains with exhaustive `match` expressions (Ru
 
 ### Effect-Boundary Helpers (`B_effect`)
 
-Keep domain logic pure (Functional Core) and push I/O error handling to thin boundary helpers (Imperative Shell):
-- Network, database, or RPC boundary: one error-mapping wrapper (`tryEffect`) plus a typed response decoder (`parsePayload(raw, guard, fallback)`).
-- Resource-iteration boundary: one `forEachHandle` or `ignoreClosed` helper around best-effort send, flush, or close loops.
+Keep domain logic pure (Functional Core) and push recurring I/O, transport, decoding, and cleanup error handling to thin boundary helpers (Imperative Shell) derived from the codebase's own repeated effect sites (for example, an error-mapping wrapper, a typed payload decoder, or a best-effort resource-iteration helper).
